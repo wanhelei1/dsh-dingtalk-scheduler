@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DingTalk scheduled images",
+    "description": "Sends an image into the DingTalk conversation you pick, at the exact time you set. Conversations come from your real DingTalk chat list and are re-verified before sending; delivery runs through the official dws CLI as your signed-in user. Manage tasks on the bundle's detail page or create them in chat.",
+    "detail": "docs/DETAIL.md"
+  }
+}

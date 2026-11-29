@@ -1,0 +1,6 @@
+# dsh-dingtalk-scheduler: 钉钉定时发图插件。
+# 仅插入自己的插件行，不替换任何官方 DSH 组件。
+- insert:
+    - id: dingtalk-scheduler
+      name: dsh-dingtalk-scheduler
+      config: {}
