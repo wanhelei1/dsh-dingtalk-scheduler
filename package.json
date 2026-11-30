@@ -1,6 +1,6 @@
 {
   "name": "dsh-dingtalk-scheduler",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Schedule one-shot image messages to DingTalk conversations at an exact time, using the official dws CLI. Conversations are picked from your real DingTalk chat list, so the target is always verified before sending.",
@@ -26,7 +26,6 @@
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
-    "./typert": "./typert.host.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./cordis.patch.yml": "./cordis.patch.yml",
@@ -35,7 +34,6 @@
   "files": [
     "index.js",
     "client.js",
-    "typert.host.js",
     "lib",
     "locale",
     "docs",
@@ -45,9 +43,7 @@
     "README.en.md",
     "LICENSE"
   ],
-  "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0"
-  },
+  "peerDependencies": {},
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

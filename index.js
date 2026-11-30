@@ -179,9 +179,51 @@ export function apply(ctx, config = {}) {
   }
 
   // ---- Host service (panel + tool share these methods) ----
+  //
+  // Remote participation without any DSH import: the service is a CLASS whose
+  // prototype carries the typert-protocol method-marker descriptor (plain
+  // string key, structural contract — see lib/PROTOCOL-NOTES.md). The gateway's
+  // SRC fallback builds wire descriptors from the real function signatures with
+  // src-json codecs, so no typert manifest is needed; exporting none also keeps
+  // typert-loader's cold-boot manifest validation away from this package
+  // entirely (the root cause of the 2026-11-30 crashes).
 
-  const service = {
-    async status() {
+  const REMOTE_METHOD_DESCRIPTOR_KEY = '@deepseek-ai/dsh-typert-protocol/remote-methods'
+
+  function markRemoteMethods(prototype, methodNames) {
+    const previous = Object.getOwnPropertyDescriptor(prototype, REMOTE_METHOD_DESCRIPTOR_KEY)?.value
+    const inherited = previous?.version === 1 && Array.isArray(previous.methods) ? previous.methods : []
+    const markers = methodNames.map((methodName) => Object.freeze({
+      method: methodName,
+      invocation: Object.freeze({ kind: 'direct' }),
+    }))
+    Object.defineProperty(prototype, REMOTE_METHOD_DESCRIPTOR_KEY, {
+      configurable: true,
+      value: Object.freeze({ version: 1, methods: Object.freeze([...inherited, ...markers]) }),
+    })
+  }
+
+  class DingtalkSchedulerService {
+    constructor(deps) { this.deps = deps }
+
+    async status() { return this.deps.status() }
+
+    async conversations() { return this.deps.conversations() }
+
+    async tasks() { return this.deps.tasks() }
+
+    async createTask(payload) { return this.deps.createTask(payload) }
+
+    async deleteTask(payload) { return this.deps.deleteTask(payload) }
+
+    async runTask(payload) { return this.deps.runTask(payload) }
+  }
+  markRemoteMethods(DingtalkSchedulerService.prototype, [
+    'status', 'conversations', 'tasks', 'createTask', 'deleteTask', 'runTask',
+  ])
+
+  const impl = {
+    status: async () => {
       const dws = await runner.status()
       return {
         ok: true,
@@ -196,13 +238,13 @@ export function apply(ctx, config = {}) {
       }
     },
 
-    async conversations() {
+    conversations: async () => {
       const result = await verifiedConversations({ force: true })
       if (!result.ok) return { ok: false, code: result.code, message: result.message }
       return { ok: true, items: result.items }
     },
 
-    async tasks() {
+    tasks: async () => {
       const tasks = store.list()
       const withImages = []
       for (const task of tasks) {
@@ -211,7 +253,7 @@ export function apply(ctx, config = {}) {
       return { ok: true, items: withImages }
     },
 
-    async createTask(payload = {}) {
+    createTask: async (payload = {}) => {
       const image = imageOf(payload)
       const sendAt = normalizeSendAt(payload.sendAt)
       // The conversation must come from the verified list.
@@ -228,7 +270,7 @@ export function apply(ctx, config = {}) {
       return { ok: true, task }
     },
 
-    async deleteTask(payload = {}) {
+    deleteTask: async (payload = {}) => {
       const removed = await store.remove(String(payload.taskId ?? ''))
       if (!removed) return { ok: false, message: '任务不存在或已删除' }
       const disposer = timers.get(String(payload.taskId))
@@ -237,7 +279,7 @@ export function apply(ctx, config = {}) {
       return { ok: true }
     },
 
-    async runTask(payload = {}) {
+    runTask: async (payload = {}) => {
       const task = store.get(String(payload.taskId ?? ''))
       if (!task) return { ok: false, message: '任务不存在' }
       if (inFlight.has(task.id)) return { ok: false, message: '任务正在发送中' }
@@ -247,6 +289,8 @@ export function apply(ctx, config = {}) {
       return { ok: true, task: store.view(store.get(task.id)) }
     },
   }
+
+  const service = new DingtalkSchedulerService(impl)
   service.typertRemote = Object.freeze({ service, serviceKey: name, namespace: name })
   ctx.provide(name, service)
 
