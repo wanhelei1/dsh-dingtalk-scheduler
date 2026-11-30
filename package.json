@@ -1,6 +1,6 @@
 {
   "name": "dsh-dingtalk-scheduler",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Schedule one-shot image messages to DingTalk conversations at an exact time, using the official dws CLI. Conversations are picked from your real DingTalk chat list, so the target is always verified before sending.",
@@ -46,8 +46,7 @@
     "LICENSE"
   ],
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/schemastery": "~3.19.0"
+    "@deepseek-ai/cordis": "~4.1.0"
   },
   "dsh": {
     "bundle": {
@@ -55,9 +54,10 @@
     },
     "client": {
       "platform": "web",
-      "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-api-gateway",
+        "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-plugin-manager"
       ]

@@ -19,7 +19,6 @@
 
 import path from 'node:path'
 import os from 'node:os'
-import Schema from '@deepseek-ai/schemastery'
 import { TaskStore } from './lib/store.js'
 import { DwsRunner } from './lib/dws.js'
 
@@ -31,33 +30,51 @@ function resolveCommand(configured) {
 export const name = 'dingtalkScheduler'
 export const inject = ['tools']
 
-export const Config = Schema.object({
-  dwsCommand: Schema.string().default('dws').description(
-    'dws 可执行文件路径；默认从 PATH 查找 dws（安装后需重启 DSH 使其生效）'),
-  dataDir: Schema.string().default(path.join(os.homedir(), '.dsh-dingtalk-scheduler')).description(
-    '任务与图片数据的存放目录'),
-  leadMs: Schema.number().default(3000).min(0).max(60_000).description(
-    '提前量（毫秒）：定时器在 sendAt 前 leadMs 就绪，到点立即发送'),
-  graceMs: Schema.number().default(5 * 60_000).min(0).max(24 * 60 * 60_000).description(
-    '宽限期（毫秒）：DSH 重启后错过的任务，在 sendAt 后该窗口内仍补发；更早的标记为失败'),
-})
+// No `export const Config`: the Host half keeps ZERO external dependencies so
+// cold-boot loading can never depend on peer-package resolution (the profile
+// may carry a different schemastery version than the harness itself). The row
+// `config` from the profile patch is read as plain JSON; values set there
+// override these defaults, unknown keys are ignored.
+export const DEFAULTS = {
+  dwsCommand: 'dws',
+  dataDir: path.join(os.homedir(), '.dsh-dingtalk-scheduler'),
+  leadMs: 3000,
+  graceMs: 5 * 60_000,
+}
+
+function resolveSettings(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {}
+  const boundedInt = (value, fallback, min, max) => {
+    const n = Number(value)
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.trunc(n))) : fallback
+  }
+  return {
+    dwsCommand: typeof source.dwsCommand === 'string' && source.dwsCommand.trim()
+      ? source.dwsCommand.trim() : DEFAULTS.dwsCommand,
+    dataDir: typeof source.dataDir === 'string' && source.dataDir.trim()
+      ? source.dataDir.trim() : DEFAULTS.dataDir,
+    leadMs: boundedInt(source.leadMs, DEFAULTS.leadMs, 0, 60_000),
+    graceMs: boundedInt(source.graceMs, DEFAULTS.graceMs, 0, 24 * 60 * 60_000),
+  }
+}
 
 const MISSED_PAST_MS = 60_000 // a send date older than this on load is failed, never sent
 
 export function apply(ctx, config = {}) {
   const log = (level, message) => { try { ctx.logger?.[level]?.(`[dsh-dingtalk-scheduler] ${message}`) } catch { /* best effort */ } }
+  const settings = resolveSettings(config)
 
   let runner
   try {
     // Config path is validated lazily inside the runner; a bad explicit path
     // surfaces through status() instead of breaking plugin activation.
-    runner = new DwsRunner({ command: resolveCommand(config.dwsCommand), logger: ctx.logger })
+    runner = new DwsRunner({ command: resolveCommand(settings.dwsCommand), logger: ctx.logger })
   } catch (error) {
     log('warn', `dws 配置异常，插件将以未就绪状态运行：${error?.message ?? error}`)
     runner = new DwsRunner({ command: 'dws', logger: ctx.logger })
   }
 
-  const store = new TaskStore(config.dataDir)
+  const store = new TaskStore(settings.dataDir)
   const timers = new Map() // taskId -> timeout disposer
   const inFlight = new Set() // taskIds currently sending
 
@@ -141,7 +158,7 @@ export function apply(ctx, config = {}) {
 
   function schedule(task, { immediate = false } = {}) {
     if (timers.has(task.id) || task.status !== 'pending') return
-    const delay = task.sendAt - Date.now() - (config.leadMs ?? 3000)
+    const delay = task.sendAt - Date.now() - settings.leadMs
     if (immediate && delay <= 0) {
       sendTask(task)
       return
@@ -351,6 +368,9 @@ export function apply(ctx, config = {}) {
   })
 
   // ---- boot: load store, reconcile missed tasks, arm timers ----
+  // Everything here is best-effort: a broken data dir or one poisoned task
+  // record must never reject this promise (an unhandled rejection at boot
+  // could take the whole host process down).
 
   const boot = (async () => {
     try {
@@ -359,30 +379,35 @@ export function apply(ctx, config = {}) {
       log('warn', `任务数据加载失败：${error?.message ?? error}`)
       return
     }
-    const now = Date.now()
-    for (const task of store.tasks) {
-      if (task.status === 'pending') {
-        const lateBy = now - task.sendAt
-        if (lateBy > MISSED_PAST_MS && lateBy > (config.graceMs ?? 300_000)) {
-          await store.update(task.id, { status: 'failed', lastError: 'DSH 重启期间错过发送时间且超出宽限期' })
-        } else {
-          schedule(task, { immediate: lateBy > 0 })
+    try {
+      const now = Date.now()
+      for (const task of store.tasks) {
+        if (task.status === 'pending') {
+          const lateBy = now - task.sendAt
+          if (lateBy > MISSED_PAST_MS && lateBy > settings.graceMs) {
+            await store.update(task.id, { status: 'failed', lastError: 'DSH 重启期间错过发送时间且超出宽限期' })
+          } else {
+            schedule(task, { immediate: lateBy > 0 })
+          }
+        }
+        if (task.status === 'sending') {
+          // crashed mid-send: allow a manual retry
+          await store.update(task.id, { status: 'failed', lastError: '上次发送被中断，可手动重试' })
         }
       }
-      if (task.status === 'sending') {
-        // crashed mid-send: allow a manual retry
-        await store.update(task.id, { status: 'failed', lastError: '上次发送被中断，可手动重试' })
-      }
+    } catch (error) {
+      log('warn', `启动对账中断（不影响插件运行）：${error?.message ?? error}`)
     }
   })()
+  boot.catch((error) => { log('warn', `启动任务意外失败：${error?.message ?? error}`) })
 
-  const teardown = async () => {
+  ctx.effect(() => () => {
+    // Sync disposer per the Cordis effect contract; the boot promise above
+    // already carries its own rejection handler.
     for (const disposer of timers.values()) { try { disposer() } catch { /* best effort */ } }
     timers.clear()
     for (const disposer of toolDisposers) { try { disposer() } catch { /* best effort */ } }
-    await boot.catch(() => {})
-  }
-  ctx.effect(() => teardown, 'dingtalk-scheduler')
+  }, 'dingtalk-scheduler')
 }
 
 // ---- helpers ----

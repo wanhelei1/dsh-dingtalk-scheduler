@@ -60,14 +60,19 @@ git clone https://github.com/wanhelei1/dsh-dingtalk-scheduler.git
 
 ## 配置（可选）
 
-插件行 `config` 可覆盖：
+插件行默认值开箱即用；如需覆盖，在 profile 的 `cordis.patch.yml` 中给 `dingtalk-scheduler` 行写 `config`：
 
-| 字段 | 默认 | 说明 |
-|---|---|---|
-| `dwsCommand` | `dws` | dws 可执行文件路径 |
-| `dataDir` | `~/.dsh-dingtalk-scheduler` | 任务与图片数据目录 |
-| `leadMs` | `3000` | 定时器提前就绪量（毫秒） |
-| `graceMs` | `300000` | 重启补发宽限期（毫秒） |
+```yaml
+- id: dingtalk-scheduler
+  name: dsh-dingtalk-scheduler
+  config:
+    dwsCommand: dws        # dws 可执行文件路径
+    dataDir: ~/.dsh-dingtalk-scheduler  # 任务与图片数据目录
+    leadMs: 3000           # 定时器提前就绪量（毫秒）
+    graceMs: 300000        # 重启补发宽限期（毫秒）
+```
+
+改完重启 DSH 生效。
 
 ## 已知边界
 
